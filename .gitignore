@@ -1,0 +1,26 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local runtime databases & generated artifacts
+data/signallens.db
+data/signallens.db-*
+data/samples/*.png
+data/samples/*.jpg
+data/samples/*.jpeg
+*.log
+
+# Gravitas session scratch
+.gravitas/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

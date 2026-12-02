@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const savedTheme = localStorage.getItem("signallens-color-scheme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedTheme;
+      }
+    } catch (_) {
+      /* Ignore storage access blocks */
+    }
+  </script>
+  <title>SignalLens — Multimodal Digital Content Authenticity</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to analysis workspace</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-mark" role="img" aria-label="SignalLens logo" viewBox="0 0 32 32" width="32" height="32">
+          <rect x="2" y="2" width="28" height="28" rx="7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+          <circle cx="16" cy="16" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/>
+          <path d="M16 5v4M16 23v4M5 16h4M23 16h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <p class="brand-name">SignalLens</p>
+          <p class="brand-sub">Multimodal Content Authenticity &amp; DSA Forensics</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div class="health-pill" id="health-pill" role="status" aria-live="polite">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="health-text">Checking API…</span>
+        </div>
+
+        <button type="button" id="open-claims-btn" class="btn btn-secondary">
+          Reference Claims &amp; DSA Stats
+        </button>
+
+        <button type="button" id="theme-toggle" class="btn btn-icon" aria-label="Switch color theme">
+          <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <span id="theme-toggle-label">Theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1" class="page-shell">
+    <section class="intro-banner">
+      <div>
+        <h1>Digital Content Authenticity Workbench</h1>
+        <p class="intro-copy">
+          Analyze images and text claims through a four-stage Data Structures &amp; Algorithms pipeline:
+          <strong>SHA-256 Hash Map Cache</strong> &rarr; <strong>FIFO Deque Queue</strong>
+          (<code>metadata &rarr; vision &rarr; text</code>) &rarr; <strong>Cross-Modality Conflict Graph</strong>
+          &rarr; <strong>Max-Heap Signal Ranker</strong>.
+        </p>
+      </div>
+      <div class="preset-bar" aria-label="Quick sample presets">
+        <span class="preset-label">Try sample:</span>
+        <div id="sample-buttons" class="preset-buttons"></div>
+      </div>
+    </section>
+
+    <div id="status-announcer" class="visually-hidden" role="status" aria-live="polite"></div>
+
+    <div class="workspace-grid">
+      <!-- Left Column: Submission Form -->
+      <section class="card submit-card" aria-labelledby="submit-heading">
+        <h2 id="submit-heading">Submit Content for Verification</h2>
+
+        <div id="form-error" class="alert-banner" role="alert" hidden></div>
+
+        <form id="analyze-form" novalidate>
+          <div class="form-group">
+            <label for="media-file">Media image (PNG, JPEG, WebP — optional)</label>
+            <p id="media-hint" class="field-hint">
+              Drop an image below or choose a file to inspect EXIF metadata, JPEG ELA residuals, sensor noise, and 2D FFT spectrum.
+            </p>
+            <div id="dropzone" class="dropzone">
+              <input
+                type="file"
+                id="media-file"
+                name="file"
+                accept="image/png,image/jpeg,image/webp,image/*"
+                aria-describedby="media-hint"
+              >
+              <div id="preview-box" class="preview-box" hidden>
+                <img id="preview-img" src="" alt="Preview of selected media upload">
+                <div class="preview-meta">
+                  <span id="preview-name" class="preview-name"></span>
+                  <button type="button" id="clear-file-btn" class="btn btn-small btn-secondary">Remove image</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="claim-text">Associated claim or caption (optional if image uploaded)</label>
+            <p id="claim-hint" class="field-hint">
+              Matched against curated SQLite reference claims and checked for provenance conflicts across modalities.
+            </p>
+            <textarea
+              id="claim-text"
+              name="claim_text"
+              rows="4"
+              maxlength="2000"
+              aria-describedby="claim-hint"
+              placeholder="e.g., NASA James Webb Space Telescope captured deep field infrared galaxies in SMACS 0723."
+            ></textarea>
+          </div>
+
+          <div class="form-check">
+            <input type="checkbox" id="bypass-cache" name="bypass_cache">
+            <label for="bypass-cache">Bypass SHA-256 deduplication cache (force fresh pipeline run)</label>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" id="analyze-btn" class="btn btn-primary">
+              Analyze Content
+            </button>
+            <button type="button" id="reset-form-btn" class="btn btn-secondary">
+              Clear
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Right Column: Verification Result & DSA Trace -->
+      <section class="card result-card" aria-labelledby="result-heading">
+        <div class="result-header-row">
+          <h2 id="result-heading" tabindex="-1">Authenticity Report</h2>
+          <span id="cache-badge" class="pill pill-neutral" hidden></span>
+        </div>
+
+        <div id="empty-result" class="empty-state">
+          <p>Submit an image, a claim, or choose a quick sample above to inspect the multimodal verdict, calibrated uncertainty, Max-Heap ranked signals, and Conflict Graph.</p>
+        </div>
+
+        <div id="result-content" hidden>
+          <!-- Verdict & Scores -->
+          <div class="verdict-banner" id="verdict-banner">
+            <div class="verdict-main">
+              <span id="verdict-icon" class="verdict-icon" aria-hidden="true"></span>
+              <div>
+                <p class="eyebrow">Final Verdict</p>
+                <p id="verdict-value" class="verdict-value">—</p>
+              </div>
+            </div>
+
+            <div class="verdict-meta">
+              <span id="latency-chip" class="meta-chip">0 ms</span>
+              <span id="hash-chip" class="meta-chip mono" title="SHA-256 Deduplication Digest">sha256: —</span>
+            </div>
+          </div>
+
+          <p id="verdict-summary" class="verdict-summary"></p>
+
+          <div class="metrics-pair">
+            <div class="metric-card">
+              <div class="metric-label-row">
+                <label for="confidence-meter">Confidence</label>
+                <strong id="confidence-value">0%</strong>
+              </div>
+              <progress id="confidence-meter" max="100" value="0"></progress>
+            </div>
+
+            <div class="metric-card">
+              <div class="metric-label-row">
+                <label for="uncertainty-meter">Uncertainty Score</label>
+                <strong id="uncertainty-value">0%</strong>
+              </div>
+              <progress id="uncertainty-meter" max="100" value="0" class="progress-uncertainty"></progress>
+            </div>
+          </div>
+
+          <!-- Stage 2 DSA: Queue Pipeline Trace -->
+          <div class="subpanel">
+            <h3>1. Staged Pipeline Queue (<code>deque</code>: metadata &rarr; vision &rarr; text)</h3>
+            <ol id="stage-trace-list" class="stage-grid"></ol>
+          </div>
+
+          <!-- Stage 4 DSA: Max-Heap Top Signals -->
+          <div class="subpanel">
+            <h3>2. Top Contributing Signals (<code>heapq</code> Max-Heap Ranking)</h3>
+            <ol id="top-signals-list" class="signals-list"></ol>
+          </div>
+
+          <!-- Stage 3 DSA: Graph / Adjacency List -->
+          <div class="subpanel">
+            <div class="subpanel-head">
+              <h3>3. Cross-Modality Signal Graph (Adjacency List)</h3>
+              <span id="graph-metrics-summary" class="field-hint"></span>
+            </div>
+            <div id="graph-conflicts-box" class="conflicts-box"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Submission History Section -->
+    <section class="card history-card" aria-labelledby="history-heading">
+      <div class="history-toolbar">
+        <div>
+          <h2 id="history-heading">Verification History</h2>
+          <p class="field-hint">Stored in SQLite (<code>data/signallens.db</code>). Select any submission to inspect its full DSA breakdown.</p>
+        </div>
+
+        <div class="history-controls">
+          <label for="verdict-filter" class="visually-hidden">Filter history by verdict</label>
+          <select id="verdict-filter">
+            <option value="">All verdicts</option>
+            <option value="Authentic">Authentic</option>
+            <option value="Manipulated">Manipulated</option>
+            <option value="Synthetic">Synthetic</option>
+            <option value="Unverifiable">Unverifiable</option>
+          </select>
+          <button type="button" id="refresh-history-btn" class="btn btn-secondary">Refresh</button>
+        </div>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="history-caption" class="table-wrapper">
+        <table class="history-table">
+          <caption id="history-caption" class="visually-hidden">Recent digital content authenticity analyses</caption>
+          <thead>
+            <tr>
+              <th scope="col">Submission</th>
+              <th scope="col">Verdict</th>
+              <th scope="col">Confidence</th>
+              <th scope="col">Uncertainty</th>
+              <th scope="col">Top Signal</th>
+              <th scope="col">SHA-256 Digest</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody">
+            <tr>
+              <td colspan="7">Loading history…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      SignalLens &middot; Python + FastAPI + SQLite + Explicit DSA Core (Hash Map, Deque Queue, Adjacency Graph, Max-Heap)
+    </p>
+  </footer>
+
+  <!-- Native Accessible Modal Dialog for Reference Claims & Live DSA Stats -->
+  <dialog id="claims-dialog" class="modal-dialog" aria-labelledby="claims-dialog-title">
+    <div class="dialog-header">
+      <h2 id="claims-dialog-title">Reference Claims &amp; Live DSA Telemetry</h2>
+      <button type="button" id="close-claims-btn" class="btn btn-small btn-secondary">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div id="dsa-stats-grid" class="stats-grid"></div>
+      <h3>Seeded SQLite <code>reference_claims</code></h3>
+      <ul id="reference-claims-list" class="claims-list"></ul>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
