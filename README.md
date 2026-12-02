@@ -1,6 +1,6 @@
 # SignalLens — Multimodal AI System for Digital Content Authenticity (DSA Project)
 
-SignalLens is a modular, full-stack multimodal authenticity verification platform built explicitly around four classical **Data Structures & Algorithms (DSA)** components, backed by **FastAPI**, **SQLite**, **Pillow**, **NumPy**, and an accessible zero-build web UI.
+SignalLens is a modular, full-stack multimodal authenticity verification platform built explicitly around four classical **Data Structures & Algorithms (DSA)** components, backed by **FastAPI**, **SQLite**, **Pillow**, **OpenCV (`opencv-python-headless`)**, **NumPy**, and an accessible zero-build web UI.
 
 It runs completely offline on low-RAM servers (including AWS EC2 `t2.micro` / `t3.small`) using deterministic forensic & TF-IDF/NumPy fallbacks, while optionally supporting `sentence-transformers` + `faiss-cpu` when enabled.
 
@@ -89,11 +89,13 @@ python evaluate.py --save-samples --min-accuracy 0.85
 
 ## API Endpoints
 
-- `GET /` — Web UI
-- `GET /health` — Service health, text backend, DB counts, HashCache telemetry
-- `POST /analyze` — Multipart form (`file`, `claim_text`, `bypass_cache`) returning verdict, confidence, uncertainty, top signals, queue trace, and graph summary
-- `GET /history` — Recent submissions (`?limit=25&verdict=...`)
-- `GET /history/{submission_uid}` — Detailed record for a single submission
+- `GET /` — Web UI (with OpenCV metrics, ELA/Edge/FFT/Anomaly visual overlay inspector, DSA Graph Visualizer modal, PDF export, and SQLite history reload)
+- `GET /health` — Service health, OpenCV availability/version, text backend, DB counts, HashCache telemetry
+- `POST /analyze` — Multipart form (`file`, `claim_text`, `bypass_cache`) returning verdict, confidence, uncertainty, top signals, OpenCV forensics & overlays, queue trace, and graph summary + adjacency list
+- `GET /history` — Recent submissions (`?limit=25&verdict=...&q=...`)
+- `GET /history/{submission_uid}` — Detailed record for a single submission including stored forensic overlays
+- `GET /submissions/{submission_uid}/pdf` — Download official Forensic Verification Certificate PDF for a stored submission
+- `POST /reports/pdf` — Generate a Forensic Verification Certificate PDF from a JSON report payload
 - `GET /claims` — Seeded SQLite `reference_claims`
-- `GET /stats` — Database and `SHA256HashCache` statistics
+- `GET /stats` — Database, OpenCV, and `SHA256HashCache` statistics
 - `GET /samples` — Quick demo samples for UI testing

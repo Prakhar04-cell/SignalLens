@@ -24,7 +24,7 @@ class Settings:
     port: int = int(os.getenv("SIGNALLENS_PORT", "8000"))
     db_path: Path = Path(os.getenv("SIGNALLENS_DB_PATH", str(BASE_DIR / "data" / "signallens.db")))
     cache_capacity: int = int(os.getenv("SIGNALLENS_CACHE_CAPACITY", "256"))
-    top_k_signals: int = int(os.getenv("SIGNALLENS_TOP_K", "6"))
+    top_k_signals: int = int(os.getenv("SIGNALLENS_TOP_K", "8"))
     max_upload_bytes: int = int(os.getenv("SIGNALLENS_MAX_UPLOAD_BYTES", str(12 * 1024 * 1024)))
     enable_heavy_ml: bool = os.getenv("SIGNALLENS_ENABLE_ML", "false").lower() in {"1", "true", "yes"}
     embedding_model: str = os.getenv("SIGNALLENS_EMBEDDING_MODEL", "all-MiniLM-L6-v2")

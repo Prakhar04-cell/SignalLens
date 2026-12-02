@@ -63,6 +63,7 @@ class AuthenticityPipeline:
         graph_summary: dict[str, Any],
         has_media: bool,
         has_text: bool,
+        context: dict[str, Any] | None = None,
     ) -> tuple[str, float, float, str]:
         """Combine weighted signals and graph conflict penalty into calibrated verdict."""
         if not signals:
@@ -138,6 +139,7 @@ class AuthenticityPipeline:
             uncertainty=uncertainty,
             conflict_count=conflict_count,
             signals=signals,
+            context=context or {},
         )
         return verdict, confidence, uncertainty, summary
 
@@ -148,20 +150,62 @@ class AuthenticityPipeline:
         uncertainty: float,
         conflict_count: int,
         signals: list[dict[str, Any]],
+        context: dict[str, Any] | None = None,
     ) -> str:
-        top_labels = [
-            s["label"]
-            for s in sorted(signals, key=lambda x: x["contribution"], reverse=True)[:2]
-        ]
+        """Build a deterministic, forensics-grade multimodal technical narrative."""
+        ctx = context or {}
+        ranked = sorted(signals, key=lambda x: x["contribution"], reverse=True)
+        top_labels = [s["label"] for s in ranked[:2]]
         cue_text = "; ".join(top_labels) if top_labels else "sparse evidence"
+
+        meta_sigs = [s for s in ranked if s.get("modality") == "metadata"]
+        vision_sigs = [s for s in ranked if s.get("modality") == "vision"]
+        text_sigs = [s for s in ranked if s.get("modality") == "text"]
+
+        # 1. Provenance clause
+        img_meta = ctx.get("image_meta") or {}
+        if meta_sigs:
+            meta_clause = f"EXIF/Container ({img_meta.get('format', 'IMG')} {img_meta.get('width', '?')}x{img_meta.get('height', '?')}): {meta_sigs[0]['detail']}"
+        else:
+            meta_clause = "EXIF/Container: no image provenance supplied."
+
+        # 2. Vision + OpenCV clause
+        vm = ctx.get("vision_metrics") or {}
+        if vm:
+            vis_clause = (
+                f"Vision/OpenCV: ELA ratio={vm.get('ela_outlier_ratio', 0):.2f}x (delta={vm.get('ela_delta_peak', 0):.1f}), "
+                f"Laplacian var={vm.get('laplacian_variance', 0):.1f}, "
+                f"Canny density={vm.get('canny_edge_density', 0):.3f}, "
+                f"FFT z={vm.get('fft_peak_zscore', 0):.2f}."
+            )
+        elif vision_sigs:
+            vis_clause = f"Vision: {vision_sigs[0]['detail']}"
+        else:
+            vis_clause = "Vision: skipped (text-only submission)."
+
+        # 3. Text reference claim clause
+        matches = ctx.get("claim_matches") or []
+        if matches:
+            top_m = matches[0]
+            txt_clause = (
+                f"Text/Claim ({ctx.get('text_backend', 'numpy-tfidf')}): nearest reference "
+                f"{top_m['claim_uid']} [{top_m['stance']}] sim={top_m['similarity']:.2f}."
+            )
+        elif text_sigs:
+            txt_clause = f"Text/Claim: {text_sigs[0]['detail']}"
+        else:
+            txt_clause = "Text/Claim: no caption provided."
+
+        # 4. Graph consensus clause
         conflict_note = (
-            f" Detected {conflict_count} cross-modality conflict(s) in SignalGraph."
+            f"SignalGraph flagged {conflict_count} cross-modality conflict(s)."
             if conflict_count > 0
-            else " Cross-modality signals align cleanly."
+            else "SignalGraph cross-modality signals align consistently."
         )
+
         return (
             f"Verdict {verdict} (confidence {confidence:.0%}, uncertainty {uncertainty:.0%}) "
-            f"driven by: {cue_text}.{conflict_note}"
+            f"driven by {cue_text}. {meta_clause} {vis_clause} {txt_clause} {conflict_note}"
         )
 
     def analyze(
@@ -172,16 +216,21 @@ class AuthenticityPipeline:
         *,
         bypass_cache: bool = False,
         persist: bool = True,
+        include_overlays: bool = True,
     ) -> dict[str, Any]:
         """Run the full SignalLens DSA pipeline on media + optional claim text."""
         start = time.perf_counter()
         sha256_hash = compute_sha256(media_bytes, claim_text)
 
         # 1. DSA Hash Map / Cache Lookup (O(1))
+        cache_lookup_ms = 0.0
         if not bypass_cache:
+            lookup_t0 = time.perf_counter()
             cached = self.cache.get(sha256_hash)
+            cache_lookup_ms = round((time.perf_counter() - lookup_t0) * 1000.0, 4)
             if cached is not None:
                 cached["cache_hit"] = True
+                cached["cache_lookup_ms"] = cache_lookup_ms
                 cached["processing_ms"] = round((time.perf_counter() - start) * 1000.0, 2)
                 cached["cache_stats"] = self.cache.stats()
                 return cached
@@ -190,6 +239,7 @@ class AuthenticityPipeline:
             db_hit = find_submission_by_hash(sha256_hash, db_path=self.db_path)
             if db_hit is not None:
                 db_hit["cache_hit"] = True
+                db_hit["cache_lookup_ms"] = round((time.perf_counter() - lookup_t0) * 1000.0, 4)
                 db_hit["processing_ms"] = round((time.perf_counter() - start) * 1000.0, 2)
                 self.cache.put(sha256_hash, db_hit)
                 db_hit["cache_stats"] = self.cache.stats()
@@ -211,6 +261,7 @@ class AuthenticityPipeline:
             "filename": filename,
             "db_path": self.db_path,
             "claim_index": self.claim_index,
+            "include_overlays": include_overlays,
         }
         all_signals, stage_trace = queue.drain_and_execute(context)
 
@@ -237,11 +288,20 @@ class AuthenticityPipeline:
             graph_summary=graph_summary,
             has_media=has_media,
             has_text=has_text,
+            context=context,
         )
 
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
         submission_uid = f"sub-{uuid.uuid4().hex[:12]}"
         created_at = utc_now_iso()
+
+        forensics = context.get("forensics") or {
+            "opencv_available": False,
+            "opencv_version": "unavailable",
+            "metrics": {},
+            "opencv_signals": [],
+            "overlays": {},
+        }
 
         result: dict[str, Any] = {
             "submission_uid": submission_uid,
@@ -253,9 +313,11 @@ class AuthenticityPipeline:
             "confidence": confidence,
             "uncertainty": uncertainty,
             "cache_hit": False,
+            "cache_lookup_ms": cache_lookup_ms,
             "processing_ms": elapsed_ms,
             "stage_trace": stage_trace,
             "graph_summary": graph_summary,
+            "forensics": forensics,
             "top_signals": top_signals,
             "summary": summary,
             "created_at": created_at,

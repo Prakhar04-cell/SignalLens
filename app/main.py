@@ -10,11 +10,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.analyzers import HAS_OPENCV, OPENCV_VERSION
 from app.config import settings
 from app.db import (
     fetch_history,
@@ -24,6 +25,7 @@ from app.db import (
     seed_database,
 )
 from app.pipeline import AuthenticityPipeline
+from app.reports import generate_forensic_pdf
 from app.schemas import AnalysisResponse, HealthResponse, HistoryResponse
 from data.sample_dataset import build_labelled_dataset
 
@@ -106,6 +108,8 @@ def create_app(
             "app": settings.app_name,
             "version": settings.app_version,
             "text_backend": pipe.claim_index.backend,
+            "opencv_available": HAS_OPENCV,
+            "opencv_version": OPENCV_VERSION,
             "db_path": str(pipe.db_path),
             "db_stats": get_db_stats(pipe.db_path),
             "cache_stats": pipe.cache.stats(),
@@ -148,9 +152,10 @@ def create_app(
     def get_history(
         limit: int = Query(default=25, ge=1, le=200),
         verdict: str | None = Query(default=None),
+        q: str | None = Query(default=None),
     ) -> dict[str, Any]:
         pipe = _pipeline()
-        items = fetch_history(limit=limit, verdict=verdict, db_path=pipe.db_path)
+        items = fetch_history(limit=limit, verdict=verdict, query=q, db_path=pipe.db_path)
         return {"count": len(items), "items": items}
 
     @application.get("/history/{submission_uid}")
@@ -160,6 +165,35 @@ def create_app(
         if item is None:
             raise HTTPException(status_code=404, detail="Submission not found.")
         return item
+
+    @application.get("/submissions/{submission_uid}/pdf")
+    def download_submission_pdf(submission_uid: str) -> Response:
+        pipe = _pipeline()
+        item = fetch_submission_detail(submission_uid, db_path=pipe.db_path)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Submission not found.")
+        pdf_bytes = generate_forensic_pdf(item)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="signallens-{submission_uid}.pdf"'
+            },
+        )
+
+    @application.post("/reports/pdf")
+    def generate_report_pdf(payload: dict[str, Any] = Body(...)) -> Response:
+        if not payload or "verdict" not in payload:
+            raise HTTPException(status_code=400, detail="Report payload with verdict is required.")
+        uid = str(payload.get("submission_uid") or "report")
+        pdf_bytes = generate_forensic_pdf(payload)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="signallens-{uid}.pdf"'
+            },
+        )
 
     @application.get("/claims")
     def get_claims() -> dict[str, Any]:
@@ -174,6 +208,8 @@ def create_app(
             "db": get_db_stats(pipe.db_path),
             "cache": pipe.cache.stats(),
             "text_backend": pipe.claim_index.backend,
+            "opencv_available": HAS_OPENCV,
+            "opencv_version": OPENCV_VERSION,
         }
 
     @application.get("/samples")

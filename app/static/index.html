@@ -30,7 +30,7 @@
         </svg>
         <div>
           <p class="brand-name">SignalLens</p>
-          <p class="brand-sub">Multimodal Content Authenticity &amp; DSA Forensics</p>
+          <p class="brand-sub">Multimodal Content Authenticity &amp; DSA + OpenCV Forensics</p>
         </div>
       </div>
 
@@ -41,7 +41,7 @@
         </div>
 
         <button type="button" id="open-claims-btn" class="btn btn-secondary">
-          Reference Claims &amp; DSA Stats
+          DSA Architecture Inspector
         </button>
 
         <button type="button" id="theme-toggle" class="btn btn-icon" aria-label="Switch color theme">
@@ -63,9 +63,9 @@
       <div>
         <h1>Digital Content Authenticity Workbench</h1>
         <p class="intro-copy">
-          Analyze images and text claims through a four-stage Data Structures &amp; Algorithms pipeline:
+          Analyze images and text claims through the four-stage DSA pipeline:
           <strong>SHA-256 Hash Map Cache</strong> &rarr; <strong>FIFO Deque Queue</strong>
-          (<code>metadata &rarr; vision &rarr; text</code>) &rarr; <strong>Cross-Modality Conflict Graph</strong>
+          (<code>metadata &rarr; vision + OpenCV &rarr; text</code>) &rarr; <strong>Cross-Modality Conflict Graph</strong>
           &rarr; <strong>Max-Heap Signal Ranker</strong>.
         </p>
       </div>
@@ -88,7 +88,7 @@
           <div class="form-group">
             <label for="media-file">Media image (PNG, JPEG, WebP — optional)</label>
             <p id="media-hint" class="field-hint">
-              Drop an image below or choose a file to inspect EXIF metadata, JPEG ELA residuals, sensor noise, and 2D FFT spectrum.
+              Drop an image below or choose a file to inspect EXIF metadata, JPEG ELA residuals, 2D FFT spectrum, and OpenCV Laplacian/Canny/YCrCb forensics.
             </p>
             <div id="dropzone" class="dropzone">
               <input
@@ -139,15 +139,18 @@
         </form>
       </section>
 
-      <!-- Right Column: Verification Result & DSA Trace -->
+      <!-- Right Column: Verification Result, Forensic Overlays & DSA Trace -->
       <section class="card result-card" aria-labelledby="result-heading">
         <div class="result-header-row">
           <h2 id="result-heading" tabindex="-1">Authenticity Report</h2>
-          <span id="cache-badge" class="pill pill-neutral" hidden></span>
+          <div class="result-header-badges">
+            <span id="source-badge" class="pill" hidden></span>
+            <span id="cache-badge" class="pill pill-neutral" hidden></span>
+          </div>
         </div>
 
         <div id="empty-result" class="empty-state">
-          <p>Submit an image, a claim, or choose a quick sample above to inspect the multimodal verdict, calibrated uncertainty, Max-Heap ranked signals, and Conflict Graph.</p>
+          <p>Submit an image, a claim, or choose a quick sample above to inspect the multimodal verdict, calibrated uncertainty, OpenCV/FFT forensic overlays, Max-Heap ranked signals, Conflict Graph, and PDF Certificate.</p>
         </div>
 
         <div id="result-content" hidden>
@@ -165,6 +168,15 @@
               <span id="latency-chip" class="meta-chip">0 ms</span>
               <span id="hash-chip" class="meta-chip mono" title="SHA-256 Deduplication Digest">sha256: —</span>
             </div>
+          </div>
+
+          <div class="report-actions-bar">
+            <button type="button" id="download-pdf-btn" class="btn btn-small btn-primary">
+              Download Forensic PDF Report
+            </button>
+            <button type="button" id="open-dsa-report-btn" class="btn btn-small btn-secondary">
+              Inspect DSA &amp; Graph Visualizer
+            </button>
           </div>
 
           <p id="verdict-summary" class="verdict-summary"></p>
@@ -185,6 +197,43 @@
               </div>
               <progress id="uncertainty-meter" max="100" value="0" class="progress-uncertainty"></progress>
             </div>
+          </div>
+
+          <!-- Forensic Visual Preview / Overlay Inspector -->
+          <div class="subpanel" id="forensic-viewer-panel">
+            <div class="subpanel-head">
+              <h3>Forensic Visual Overlay Inspector</h3>
+              <span id="opencv-engine-badge" class="pill">OpenCV</span>
+            </div>
+
+            <div id="overlay-unavailable" class="conflict-clean" hidden>
+              Visual forensic overlays are unavailable for text-only or legacy seed records. Upload or analyze an image to inspect ELA heatmaps, Edge Forensics, 2D FFT Spectrum, and composite anomaly overlays.
+            </div>
+
+            <div id="overlay-viewer" hidden>
+              <div class="overlay-tablist" role="tablist" aria-label="Forensic visual overlay modes">
+                <button type="button" role="tab" id="tab-original" data-overlay-key="original_data_url" aria-selected="true" tabindex="0" class="overlay-tab">Original</button>
+                <button type="button" role="tab" id="tab-ela" data-overlay-key="ela_heatmap_data_url" aria-selected="false" tabindex="-1" class="overlay-tab">ELA Heatmap</button>
+                <button type="button" role="tab" id="tab-canny" data-overlay-key="canny_edges_data_url" aria-selected="false" tabindex="-1" class="overlay-tab">Edge Forensics</button>
+                <button type="button" role="tab" id="tab-fft" data-overlay-key="fft_spectrum_data_url" aria-selected="false" tabindex="-1" class="overlay-tab">FFT Spectrum</button>
+                <button type="button" role="tab" id="tab-anomaly" data-overlay-key="anomaly_overlay_data_url" aria-selected="false" tabindex="-1" class="overlay-tab">Anomaly Overlay</button>
+              </div>
+
+              <figure class="forensic-figure" role="tabpanel" id="forensic-tabpanel" aria-labelledby="tab-original">
+                <img id="forensic-preview-img" src="" alt="Forensic visual inspection frame">
+                <figcaption id="forensic-preview-caption" class="forensic-caption"></figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <!-- OpenCV & Pixel Forensic Telemetry -->
+          <div class="subpanel" id="opencv-telemetry-panel">
+            <div class="subpanel-head">
+              <h3>OpenCV &amp; Pixel Forensic Metrics</h3>
+              <span id="opencv-dims-hint" class="field-hint"></span>
+            </div>
+            <div id="opencv-metrics-grid" class="metrics-grid"></div>
+            <div id="opencv-signals-box" class="cv-signals-wrap"></div>
           </div>
 
           <!-- Stage 2 DSA: Queue Pipeline Trace -->
@@ -216,10 +265,12 @@
       <div class="history-toolbar">
         <div>
           <h2 id="history-heading">Verification History</h2>
-          <p class="field-hint">Stored in SQLite (<code>data/signallens.db</code>). Select any submission to inspect its full DSA breakdown.</p>
+          <p class="field-hint">Stored in SQLite (<code>data/signallens.db</code>). Filter or select any submission to reload its full DSA &amp; OpenCV report.</p>
         </div>
 
-        <div class="history-controls">
+        <search class="history-controls">
+          <label for="history-search" class="visually-hidden">Search history by filename or claim</label>
+          <input type="search" id="history-search" placeholder="Search filename or claim…" autocomplete="off">
           <label for="verdict-filter" class="visually-hidden">Filter history by verdict</label>
           <select id="verdict-filter">
             <option value="">All verdicts</option>
@@ -229,7 +280,7 @@
             <option value="Unverifiable">Unverifiable</option>
           </select>
           <button type="button" id="refresh-history-btn" class="btn btn-secondary">Refresh</button>
-        </div>
+        </search>
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="history-caption" class="table-wrapper">
@@ -258,20 +309,81 @@
 
   <footer class="site-footer">
     <p>
-      SignalLens &middot; Python + FastAPI + SQLite + Explicit DSA Core (Hash Map, Deque Queue, Adjacency Graph, Max-Heap)
+      SignalLens &middot; Python + FastAPI + OpenCV + SQLite + Explicit DSA Core (Hash Map, Deque Queue, Adjacency Graph, Max-Heap)
     </p>
   </footer>
 
-  <!-- Native Accessible Modal Dialog for Reference Claims & Live DSA Stats -->
-  <dialog id="claims-dialog" class="modal-dialog" aria-labelledby="claims-dialog-title">
+  <!-- Interactive DSA Architecture & Graph Visualizer + Reference Claims Modal -->
+  <dialog id="claims-dialog" class="modal-dialog modal-wide" aria-labelledby="claims-dialog-title">
     <div class="dialog-header">
-      <h2 id="claims-dialog-title">Reference Claims &amp; Live DSA Telemetry</h2>
+      <div>
+        <h2 id="claims-dialog-title">DSA Architecture &amp; Graph Visualizer</h2>
+        <p id="dsa-dialog-subtitle" class="field-hint">Live hash cache, FIFO deque timings, cross-modality SignalGraph, Max-Heap queue, and reference corpus</p>
+      </div>
       <button type="button" id="close-claims-btn" class="btn btn-small btn-secondary">Close</button>
     </div>
+
     <div class="dialog-body">
-      <div id="dsa-stats-grid" class="stats-grid"></div>
-      <h3>Seeded SQLite <code>reference_claims</code></h3>
-      <ul id="reference-claims-list" class="claims-list"></ul>
+      <div class="overlay-tablist modal-tablist" role="tablist" aria-label="Inspector sections">
+        <button type="button" role="tab" id="dtab-visualizer" data-dialog-panel="panel-visualizer" aria-selected="true" tabindex="0" class="overlay-tab modal-tab">DSA Pipeline &amp; Graph</button>
+        <button type="button" role="tab" id="dtab-claims" data-dialog-panel="panel-claims" aria-selected="false" tabindex="-1" class="overlay-tab modal-tab">SQLite Reference Claims</button>
+      </div>
+
+      <section id="panel-visualizer" role="tabpanel" aria-labelledby="dtab-visualizer" class="modal-tabpanel">
+        <!-- 1. SHA-256 Hash Map Cache -->
+        <div class="inspector-section">
+          <h3>1. SHA-256 Deduplication Cache (Separate-Chaining Hash Map)</h3>
+          <div id="dsa-cache-detail" class="cache-detail-banner"></div>
+          <div id="dsa-stats-grid" class="stats-grid"></div>
+        </div>
+
+        <!-- 2. FIFO Deque Stage Queue -->
+        <div class="inspector-section">
+          <h3>2. FIFO Deque Pipeline Timing (<code>metadata &rarr; vision &rarr; text</code>)</h3>
+          <div id="dsa-deque-bars" class="deque-bars"></div>
+        </div>
+
+        <!-- 3. Cross-Modality SignalGraph SVG & Adjacency List -->
+        <div class="inspector-section">
+          <div class="subpanel-head">
+            <h3>3. Cross-Modality SignalGraph (SVG + Adjacency List)</h3>
+            <span id="dsa-graph-legend" class="field-hint">Solid blue = supports · Dashed amber/red = conflicts_with</span>
+          </div>
+          <div id="dsa-graph-svg-wrap" class="graph-svg-wrap"></div>
+          <details class="adj-details">
+            <summary>Inspect Adjacency List Representation (<code>adj[signal_key]</code>)</summary>
+            <pre id="dsa-adjacency-pre" class="adj-pre"></pre>
+          </details>
+        </div>
+
+        <!-- 4. Max-Heap Priority Queue Table -->
+        <div class="inspector-section">
+          <h3>4. Max-Heap Extraction Table (<code>heapq</code> Priority Order)</h3>
+          <div tabindex="0" role="region" aria-label="Max-Heap priority table" class="table-wrapper compact-table-wrap">
+            <table class="history-table compact-table">
+              <thead>
+                <tr>
+                  <th scope="col">Rank</th>
+                  <th scope="col">Signal</th>
+                  <th scope="col">Modality</th>
+                  <th scope="col">Polarity</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Weight</th>
+                  <th scope="col">Contribution</th>
+                </tr>
+              </thead>
+              <tbody id="dsa-heap-tbody">
+                <tr><td colspan="7">Run or inspect an analysis to view Max-Heap ordering.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-claims" role="tabpanel" aria-labelledby="dtab-claims" class="modal-tabpanel" hidden>
+        <h3>Seeded SQLite <code>reference_claims</code></h3>
+        <ul id="reference-claims-list" class="claims-list"></ul>
+      </section>
     </div>
   </dialog>
 

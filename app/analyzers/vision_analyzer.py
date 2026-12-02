@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from app.analyzers.opencv_forensics import extract_opencv_forensics
+
 
 def _make_signal(
     signal_key: str,
@@ -38,10 +40,10 @@ def _make_signal(
     }
 
 
-def _compute_ela_metrics(rgb_img: Image.Image) -> tuple[float, float, float]:
-    """Perform JPEG Error Level Analysis (Q=90) and return block anomaly metrics.
+def _compute_ela_map_and_metrics(rgb_img: Image.Image) -> tuple[float, float, float, np.ndarray]:
+    """Perform JPEG Error Level Analysis (Q=90) and return metrics + spatial map.
 
-    Returns (outlier_ratio, delta_peak, mean_residual).
+    Returns (outlier_ratio, delta_peak, mean_residual, diff_map).
     """
     buf = io.BytesIO()
     rgb_img.save(buf, format="JPEG", quality=90)
@@ -66,7 +68,7 @@ def _compute_ela_metrics(rgb_img: Image.Image) -> tuple[float, float, float]:
                 block_means.append(float(patch.mean()))
 
     if not block_means:
-        return 1.0, 0.0, float(diff.mean())
+        return 1.0, 0.0, float(diff.mean()), diff
 
     arr_blocks = np.array(block_means, dtype=np.float32)
     median_b = float(np.median(arr_blocks))
@@ -74,7 +76,13 @@ def _compute_ela_metrics(rgb_img: Image.Image) -> tuple[float, float, float]:
     p95_b = float(np.percentile(arr_blocks, 95))
     outlier_ratio = (p95_b + 0.5) / (median_b + 0.5)
     delta_peak = max_b - median_b
-    return outlier_ratio, delta_peak, float(diff.mean())
+    return outlier_ratio, delta_peak, float(diff.mean()), diff
+
+
+def _compute_ela_metrics(rgb_img: Image.Image) -> tuple[float, float, float]:
+    """Backwards-compatible ELA metric helper returning (outlier_ratio, delta_peak, mean)."""
+    ratio, delta, mean_val, _ = _compute_ela_map_and_metrics(rgb_img)
+    return ratio, delta, mean_val
 
 
 def _compute_noise_metrics(gray: np.ndarray) -> tuple[float, float]:
@@ -112,12 +120,12 @@ def _compute_noise_metrics(gray: np.ndarray) -> tuple[float, float]:
     return global_mad, noise_jump_ratio
 
 
-def _compute_fft_peak_zscore(gray: np.ndarray) -> float:
-    """Measure anomalous off-axis periodic peaks in 2D FFT log-magnitude spectrum."""
+def _compute_fft_map_and_zscore(gray: np.ndarray) -> tuple[float, np.ndarray | None]:
+    """Compute 2D FFT log-magnitude spectrum and off-axis periodic peak z-score."""
     target_h = min(256, gray.shape[0])
     target_w = min(256, gray.shape[1])
     if target_h < 32 or target_w < 32:
-        return 0.0
+        return 0.0, None
 
     # Center crop up to 256x256
     y0 = (gray.shape[0] - target_h) // 2
@@ -146,14 +154,20 @@ def _compute_fft_peak_zscore(gray: np.ndarray) -> float:
     )
     vals = mag[annulus]
     if vals.size < 32:
-        return 0.0
+        return 0.0, mag
 
     med = float(np.median(vals))
     mad = float(np.median(np.abs(vals - med))) * 1.4826
     scale = max(mad, float(np.std(vals)), 1e-5)
     top_count = min(8, vals.size)
     top_mean = float(np.mean(np.partition(vals, -top_count)[-top_count:]))
-    return (top_mean - med) / scale
+    return (top_mean - med) / scale, mag
+
+
+def _compute_fft_peak_zscore(gray: np.ndarray) -> float:
+    """Measure anomalous off-axis periodic peaks in 2D FFT log-magnitude spectrum."""
+    zscore, _ = _compute_fft_map_and_zscore(gray)
+    return zscore
 
 
 def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
@@ -189,11 +203,30 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
             "detail": "Pixel decoding failed; emitted unverifiable signal.",
         }
 
-    arr = np.asarray(rgb_img, dtype=np.float32)
+    arr_u8 = np.asarray(rgb_img, dtype=np.uint8)
+    arr = arr_u8.astype(np.float32)
     gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
     pixel_std = float(np.std(gray))
+    include_overlays = bool(context.get("include_overlays", False))
 
     if pixel_std < 3.5 or min(rgb_img.size) < 24:
+        cv_out = extract_opencv_forensics(
+            arr_u8,
+            pixel_std=pixel_std,
+            generate_overlays=include_overlays,
+        )
+        base_metrics = {
+            "pixel_std": round(pixel_std, 3),
+            **cv_out["metrics"],
+        }
+        context["vision_metrics"] = base_metrics
+        context["forensics"] = {
+            "opencv_available": cv_out["opencv_available"],
+            "opencv_version": cv_out["opencv_version"],
+            "metrics": base_metrics,
+            "opencv_signals": [],
+            "overlays": cv_out["overlays"],
+        }
         return {
             "status": "completed",
             "signals": [
@@ -209,11 +242,26 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
             "detail": "Low visual entropy; visual forensics inconclusive.",
         }
 
-    ela_ratio, ela_delta, ela_mean = _compute_ela_metrics(rgb_img)
+    ela_ratio, ela_delta, ela_mean, ela_diff = _compute_ela_map_and_metrics(rgb_img)
     noise_mad, noise_jump = _compute_noise_metrics(gray)
-    fft_z = _compute_fft_peak_zscore(gray)
+    fft_z, fft_mag = _compute_fft_map_and_zscore(gray)
 
-    context["vision_metrics"] = {
+    has_fft_anomaly = fft_z >= 5.2
+    has_ela_spike = ela_ratio >= 2.25 and ela_delta >= 4.5
+    has_noise_jump = noise_jump >= 3.2 and noise_mad >= 0.8
+
+    cv_out = extract_opencv_forensics(
+        arr_u8,
+        ela_diff=ela_diff,
+        fft_mag=fft_mag,
+        pixel_std=pixel_std,
+        has_fft_anomaly=has_fft_anomaly,
+        has_ela_spike=has_ela_spike,
+        has_noise_jump=has_noise_jump,
+        generate_overlays=include_overlays,
+    )
+
+    combined_metrics = {
         "pixel_std": round(pixel_std, 3),
         "ela_outlier_ratio": round(ela_ratio, 3),
         "ela_delta_peak": round(ela_delta, 3),
@@ -221,12 +269,20 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
         "noise_mad": round(noise_mad, 3),
         "noise_jump_ratio": round(noise_jump, 3),
         "fft_peak_zscore": round(fft_z, 3),
+        **cv_out["metrics"],
+    }
+    context["vision_metrics"] = combined_metrics
+    context["forensics"] = {
+        "opencv_available": cv_out["opencv_available"],
+        "opencv_version": cv_out["opencv_version"],
+        "metrics": combined_metrics,
+        "opencv_signals": cv_out["signals"],
+        "overlays": cv_out["overlays"],
     }
 
     signals: list[dict[str, Any]] = []
 
     # 1. Spectral periodic grid / checkerboard artifacts (common in diffusion/GAN upsamplers)
-    has_fft_anomaly = fft_z >= 5.2
     if has_fft_anomaly:
         fft_score = min(0.96, 0.70 + 0.05 * (fft_z - 5.2))
         signals.append(
@@ -241,7 +297,6 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
         )
 
     # 2. Localized splicing / recompression discontinuity via ELA
-    has_ela_spike = ela_ratio >= 2.25 and ela_delta >= 4.5
     if has_ela_spike:
         severity = min(0.96, 0.68 + 0.08 * (ela_ratio - 2.0))
         signals.append(
@@ -267,7 +322,7 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
         )
 
     # 3. Sensor noise floor vs over-smoothed synthetic textures vs localized noise inconsistency
-    if noise_jump >= 3.2 and noise_mad >= 0.8:
+    if has_noise_jump:
         signals.append(
             _make_signal(
                 "vision.noise_inconsistency",
@@ -301,6 +356,9 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
             )
         )
 
+    # 4. Append structured OpenCV forensic signals (Laplacian, Canny, YCrCb/HSV)
+    signals.extend(cv_out["signals"])
+
     if not signals:
         signals.append(
             _make_signal(
@@ -318,6 +376,7 @@ def analyze_vision(context: dict[str, Any]) -> dict[str, Any]:
         "signals": signals,
         "detail": (
             f"ELA={ela_ratio:.2f}x, noise_MAD={noise_mad:.2f}, "
-            f"noise_jump={noise_jump:.2f}x, FFT_z={fft_z:.2f}"
+            f"FFT_z={fft_z:.2f}, LapVar={combined_metrics.get('laplacian_variance', 0)}, "
+            f"Canny={combined_metrics.get('canny_edge_density', 0):.3f}"
         ),
     }

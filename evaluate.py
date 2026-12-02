@@ -122,6 +122,7 @@ def evaluate_dataset(save_samples: bool = False) -> dict[str, Any]:
                 filename=sample.filename,
                 bypass_cache=True,
                 persist=False,
+                include_overlays=False,
             )
             y_true.append(sample.expected_verdict)
             y_pred.append(res["verdict"])

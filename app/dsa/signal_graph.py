@@ -192,9 +192,10 @@ class SignalGraph:
         return conflicts
 
     def summary(self) -> dict[str, Any]:
-        """Return structural metrics, conflict score, and support/conflict edge counts."""
+        """Return structural metrics, adjacency list, nodes, edges, and conflicts."""
         conflicts = self.detect_conflicts()
         seen_support: set[tuple[str, str]] = set()
+        support_edges: list[dict[str, Any]] = []
         support_weight = 0.0
         for edges in self.adj.values():
             for edge in edges:
@@ -203,10 +204,50 @@ class SignalGraph:
                     if pair not in seen_support:
                         seen_support.add(pair)
                         support_weight += edge.weight
+                        support_edges.append(
+                            {
+                                "source": edge.source,
+                                "target": edge.target,
+                                "relation": "supports",
+                                "source_modality": self.nodes[edge.source]["modality"],
+                                "target_modality": self.nodes[edge.target]["modality"],
+                                "source_polarity": self.nodes[edge.source]["polarity"],
+                                "target_polarity": self.nodes[edge.target]["polarity"],
+                                "weight": edge.weight,
+                                "rationale": edge.rationale,
+                            }
+                        )
 
         conflict_weight = sum(c["weight"] for c in conflicts)
         total_weight = conflict_weight + support_weight
         conflict_ratio = round(conflict_weight / total_weight, 4) if total_weight > 0 else 0.0
+
+        nodes_out = [
+            {
+                "signal_key": n["signal_key"],
+                "modality": n["modality"],
+                "label": n.get("label", n["signal_key"]),
+                "polarity": n["polarity"],
+                "score": round(float(n.get("score", 0.0)), 4),
+                "contribution": round(float(n.get("contribution", 0.0)), 4),
+            }
+            for n in self.nodes.values()
+        ]
+        all_edges = [
+            {**c, "relation": "conflicts_with"} for c in conflicts
+        ] + support_edges
+        adjacency_list = {
+            key: [
+                {
+                    "target": e.target,
+                    "relation": e.relation,
+                    "weight": e.weight,
+                    "rationale": e.rationale,
+                }
+                for e in edge_list
+            ]
+            for key, edge_list in self.adj.items()
+        }
 
         return {
             "node_count": len(self.nodes),
@@ -216,4 +257,7 @@ class SignalGraph:
             "conflict_ratio": conflict_ratio,
             "support_components": len(self.connected_components(relation_filter="supports")),
             "conflicts": conflicts,
+            "nodes": nodes_out,
+            "edges": all_edges,
+            "adjacency_list": adjacency_list,
         }

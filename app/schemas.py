@@ -50,6 +50,17 @@ class GraphSummary(BaseModel):
     conflict_ratio: float = 0.0
     support_components: int = 0
     conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+    adjacency_list: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+
+
+class ForensicsPayload(BaseModel):
+    opencv_available: bool = False
+    opencv_version: str = "unavailable"
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    opencv_signals: list[SignalItem] = Field(default_factory=list)
+    overlays: dict[str, str] = Field(default_factory=dict)
 
 
 class AnalysisResponse(BaseModel):
@@ -62,9 +73,11 @@ class AnalysisResponse(BaseModel):
     confidence: float
     uncertainty: float
     cache_hit: bool
+    cache_lookup_ms: float = 0.0
     processing_ms: float
     stage_trace: list[StageTraceItem] = Field(default_factory=list)
     graph_summary: GraphSummary = Field(default_factory=GraphSummary)
+    forensics: ForensicsPayload = Field(default_factory=ForensicsPayload)
     top_signals: list[SignalItem] = Field(default_factory=list)
     summary: str
     created_at: str
@@ -82,6 +95,8 @@ class HealthResponse(BaseModel):
     app: str
     version: str
     text_backend: str
+    opencv_available: bool = False
+    opencv_version: str = "unavailable"
     db_path: str
     db_stats: dict[str, Any]
     cache_stats: dict[str, Any]

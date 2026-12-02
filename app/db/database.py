@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     processing_ms REAL NOT NULL DEFAULT 0.0,
     stage_trace_json TEXT NOT NULL DEFAULT '[]',
     graph_summary_json TEXT NOT NULL DEFAULT '{}',
+    forensics_json TEXT NOT NULL DEFAULT '{}',
     summary TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
@@ -98,11 +99,19 @@ def get_connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connec
 
 
 def init_db(db_path: Path | str | None = None) -> Path:
-    """Initialize SQLite tables and indexes if they do not exist."""
+    """Initialize SQLite tables, indexes, and idempotent column migrations."""
     target = Path(db_path) if db_path is not None else settings.db_path
     target.parent.mkdir(parents=True, exist_ok=True)
     with get_connection(target) as conn:
         conn.executescript(SCHEMA_SQL)
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(submissions)").fetchall()
+        }
+        if "forensics_json" not in cols:
+            conn.execute(
+                "ALTER TABLE submissions ADD COLUMN forensics_json TEXT NOT NULL DEFAULT '{}'"
+            )
     return target
 
 
@@ -118,8 +127,8 @@ def save_submission(
             INSERT INTO submissions (
                 submission_uid, sha256_hash, filename, media_type, claim_text,
                 verdict, confidence, uncertainty, cache_hit, processing_ms,
-                stage_trace_json, graph_summary_json, summary, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                stage_trace_json, graph_summary_json, forensics_json, summary, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 submission["submission_uid"],
@@ -134,6 +143,7 @@ def save_submission(
                 float(submission.get("processing_ms", 0.0)),
                 json.dumps(submission.get("stage_trace", [])),
                 json.dumps(submission.get("graph_summary", {})),
+                json.dumps(submission.get("forensics", {})),
                 submission.get("summary", ""),
                 submission.get("created_at") or utc_now_iso(),
             ),
@@ -164,8 +174,18 @@ def save_submission(
         return submission_id
 
 
-def _row_to_submission(row: sqlite3.Row, signals: list[dict[str, Any]]) -> dict[str, Any]:
+def _row_to_submission(
+    row: sqlite3.Row,
+    signals: list[dict[str, Any]],
+    *,
+    include_overlays: bool = True,
+) -> dict[str, Any]:
     """Convert a SQLite submission row and signal list to a clean dictionary."""
+    raw_forensics = row["forensics_json"] if "forensics_json" in row.keys() else "{}"
+    forensics = json.loads(raw_forensics or "{}")
+    if not include_overlays and isinstance(forensics, dict) and "overlays" in forensics:
+        forensics = {**forensics, "overlays": {}}
+
     return {
         "id": row["id"],
         "submission_uid": row["submission_uid"],
@@ -180,6 +200,7 @@ def _row_to_submission(row: sqlite3.Row, signals: list[dict[str, Any]]) -> dict[
         "processing_ms": round(float(row["processing_ms"]), 2),
         "stage_trace": json.loads(row["stage_trace_json"] or "[]"),
         "graph_summary": json.loads(row["graph_summary_json"] or "{}"),
+        "forensics": forensics,
         "summary": row["summary"],
         "created_at": row["created_at"],
         "top_signals": signals,
@@ -237,34 +258,38 @@ def find_submission_by_hash(
 def fetch_history(
     limit: int = 25,
     verdict: str | None = None,
+    query: str | None = None,
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return recent submissions with their ranked signals."""
+    """Return recent submissions with their ranked signals (optionally filtered)."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if verdict:
+        clauses.append("verdict = ?")
+        params.append(verdict)
+    if query and query.strip():
+        like = f"%{query.strip()}%"
+        clauses.append("(filename LIKE ? OR claim_text LIKE ? OR submission_uid LIKE ?)")
+        params.extend([like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(limit)
+
     with get_connection(db_path) as conn:
-        if verdict:
-            rows = conn.execute(
-                """
-                SELECT * FROM submissions
-                WHERE verdict = ?
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (verdict, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT * FROM submissions
-                ORDER BY id DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
+        rows = conn.execute(
+            f"""
+            SELECT * FROM submissions
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
 
         results: list[dict[str, Any]] = []
         for row in rows:
             signals = _fetch_signals_for_submission(conn, int(row["id"]))
-            results.append(_row_to_submission(row, signals))
+            results.append(_row_to_submission(row, signals, include_overlays=False))
         return results
 
 

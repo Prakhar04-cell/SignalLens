@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.analyzers.metadata_analyzer import analyze_metadata
+from app.analyzers.opencv_forensics import HAS_OPENCV, extract_opencv_forensics
 from app.analyzers.text_analyzer import SemanticClaimIndex
 from app.analyzers.vision_analyzer import analyze_vision
 from app.db.seed import seed_database
@@ -88,3 +89,42 @@ def test_frontend_routes_and_bypass_cache(tmp_path: Path) -> None:
         )
         assert r2.status_code == 200
         assert r2.json()["cache_hit"] is False
+
+
+def test_opencv_forensics_signals_and_overlays() -> None:
+    assert HAS_OPENCV is True
+    # Create an image with a sharp spliced center patch to exercise Laplacian, Canny, and YCrCb checks
+    rng = np.random.default_rng(99)
+    base = np.full((256, 256, 3), 120.0, dtype=np.float32) + rng.normal(0, 2.0, (256, 256, 3))
+    arr = np.clip(base, 0, 255).astype(np.uint8)
+    arr[88:168, 88:168, :] = rng.integers(0, 255, size=(80, 80, 3), dtype=np.uint8)
+
+    ela_dummy = np.zeros((256, 256), dtype=np.float32)
+    ela_dummy[88:168, 88:168] = 18.0
+    fft_dummy = np.ones((128, 128), dtype=np.float32) * 3.0
+
+    out = extract_opencv_forensics(
+        arr,
+        ela_diff=ela_dummy,
+        fft_mag=fft_dummy,
+        pixel_std=float(np.std(arr)),
+        generate_overlays=True,
+    )
+    assert out["opencv_available"] is True
+    assert out["metrics"]["laplacian_variance"] > 0
+    assert out["metrics"]["canny_edge_density"] > 0
+    assert "chroma_luma_ratio" in out["metrics"]
+
+    keys = {s["signal_key"] for s in out["signals"]}
+    assert "vision.cv_canny_boundary_anomaly" in keys
+    assert "vision.cv_laplacian_splice_jump" in keys
+
+    overlays = out["overlays"]
+    for name in (
+        "original_data_url",
+        "ela_heatmap_data_url",
+        "canny_edges_data_url",
+        "fft_spectrum_data_url",
+        "anomaly_overlay_data_url",
+    ):
+        assert overlays[name].startswith("data:image/jpeg;base64,")
